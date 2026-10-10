@@ -3,6 +3,7 @@ import sys
 import time
 import logging
 from collections import defaultdict
+# pyrefly: ignore [missing-import]
 from flask import Flask, request, jsonify, send_from_directory
 
 # Ensure backend directory and project root are in sys.path
@@ -187,6 +188,12 @@ def bad_request_error(e):
 
 @app.errorhandler(404)
 def not_found_error(e):
+    # Check if requested path resolves to an HTML file in the frontend directory
+    req_path = request.path.lstrip('/')
+    if req_path and not req_path.startswith('api/'):
+        html_candidate = os.path.join(frontend_dir, req_path + '.html')
+        if os.path.isfile(html_candidate):
+            return send_from_directory(frontend_dir, req_path + '.html')
     return jsonify({"error": "Requested resource was not found."}), 404
 
 @app.errorhandler(413)
