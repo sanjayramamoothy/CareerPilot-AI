@@ -66,3 +66,7 @@ desktop.ini
 
 # Logs
 *.log
+
+# Local caches & agent metadata
+.pytest_cache/
+.agents/
