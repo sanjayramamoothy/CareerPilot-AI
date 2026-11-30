@@ -73,6 +73,13 @@ CareerPilot/
      ```
      Serves `frontend/` on `http://localhost:3000` while the backend runs on port `5000`.
 
-5. **Production**
-   - Backend WSGI: `gunicorn wsgi:app`
-   - Frontend static deployment: `frontend/` (configured with `frontend/vercel.json`)
+5. **Production Deployment (Vercel Frontend + Render Backend)**
+   - **Frontend (Vercel)**:
+     - Import `https://github.com/sanjayramamoothy/CareerPilot-AI` on Vercel.
+     - Set **Root Directory** to `frontend`, **Framework Preset** to `Other`, and leave Build Command / Output Directory empty (`frontend/vercel.json` handles `cleanUrls: true` and `trailingSlash: false`).
+     - Production API calls automatically target `https://careerpilot-backend-787d.onrender.com` via `frontend/js/config.js`.
+   - **Backend (Render)**:
+     - Deploy from repository root using `gunicorn wsgi:app`.
+     - Configure Render environment variables: `FLASK_ENV=production`, `GEMINI_API_KEY`, Firebase Admin credentials (`FIREBASE_SERVICE_ACCOUNT_JSON` or `FIREBASE_PROJECT_ID`/`FIREBASE_CLIENT_EMAIL`/`FIREBASE_PRIVATE_KEY`), `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`, `ADZUNA_COUNTRY`, and `FRONTEND_ORIGIN` (or `FRONTEND_URL`) set to your deployed Vercel URL (e.g. `https://your-app.vercel.app`).
+   - **Firebase Console**:
+     - Add your final Vercel domain (e.g. `your-app.vercel.app`) to **Firebase Console → Authentication → Settings → Authorized domains** so Email/Password and Google Sign-In work in production.

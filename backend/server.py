@@ -4,6 +4,7 @@ import sys
 import time
 import logging
 from collections import defaultdict
+from urllib.parse import urlparse
 # pyrefly: ignore [missing-import]
 from flask import Flask, request, jsonify, send_from_directory
 
@@ -68,21 +69,38 @@ app.register_blueprint(jobs_bp)
 # -------------------------------------------------------------
 # Production Security: Origin Validation & CORS
 # -------------------------------------------------------------
-ALLOWED_ORIGINS = [o.strip() for o in os.getenv("FRONTEND_ORIGIN", "").split(",") if o.strip()]
+_raw_origins = ",".join(filter(None, [
+    os.getenv("FRONTEND_ORIGIN", ""),
+    os.getenv("FRONTEND_URL", ""),
+]))
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in _raw_origins.split(",") if o.strip()]
+
+def _is_private_dev_host(hostname):
+    if not hostname:
+        return False
+    if hostname in ("localhost", "127.0.0.1"):
+        return True
+    if re.match(r'^(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$', hostname):
+        return os.getenv("FLASK_ENV", "").lower() != "production"
+    return False
 
 def is_allowed_origin(origin):
     if not origin:
         return False
-    if not ALLOWED_ORIGINS or "*" in ALLOWED_ORIGINS:
+    normalized_origin = origin.strip().rstrip("/")
+    if "*" in ALLOWED_ORIGINS:
         return True
-    if origin in ALLOWED_ORIGINS:
+    if normalized_origin in ALLOWED_ORIGINS:
         return True
-    if origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:"):
+    try:
+        parsed = urlparse(normalized_origin)
+    except Exception:
+        return False
+    if parsed.scheme == "http" and _is_private_dev_host(parsed.hostname):
         return True
-    if re.match(r'^http://(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?$', origin):
-        return True
-    if origin.endswith(".vercel.app") or ".vercel.app" in origin:
-        return True
+    if not ALLOWED_ORIGINS and parsed.scheme == "https" and parsed.hostname:
+        if parsed.hostname == "vercel.app" or parsed.hostname.endswith(".vercel.app"):
+            return True
     return False
 
 # -------------------------------------------------------------
@@ -112,10 +130,9 @@ def handle_options_preflight_and_rate_limiting():
         if is_allowed_origin(origin):
             res.headers["Access-Control-Allow-Origin"] = origin
             res.headers["Access-Control-Allow-Credentials"] = "true"
-        else:
-            res.headers["Access-Control-Allow-Origin"] = origin if origin else "*"
+            res.headers["Vary"] = "Origin"
         res.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Requested-With, Accept"
-        res.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        res.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
         res.headers["Access-Control-Max-Age"] = "86400"
         return res
 
@@ -162,13 +179,12 @@ def after_request(response):
         if is_allowed_origin(origin):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
-        else:
-            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
     else:
         response.headers["Access-Control-Allow-Origin"] = "*"
         
     response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Requested-With, Accept"
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 
     # Security Headers
     response.headers["X-Content-Type-Options"] = "nosniff"
