@@ -13,7 +13,7 @@ AI-powered Resume and Career Assistant built with Flask, Google Gemini, and Fire
 - **Learning Plan & Career Roadmap**: Personalized learning plans and multi-phase career roadmaps with PDF export.
 - **AI Interview Preparation**: Role-targeted mock interview generation, answer feedback, and readiness tracking.
 - **AI Career Coach**: Context-aware career assistant chat backed by resume and profile context.
-- **Resume Builder & Certifications**: Targeted resume editing/rewriting with PDF export and certification/project recommendations.
+- **Certifications & Projects**: Recommended certifications and portfolio projects aligned with your target role.
 - **Job Opportunities**: Live job search and notifications powered by the Adzuna API.
 
 ## Project Structure

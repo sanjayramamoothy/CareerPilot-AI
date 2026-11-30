@@ -10,7 +10,9 @@ import {
     confirmPasswordReset,
     updatePassword,
     GoogleAuthProvider,
-    signInWithPopup
+    signInWithPopup,
+    signInWithRedirect,
+    getRedirectResult
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 
 import { API_BASE_URL } from './config.js';
@@ -62,10 +64,13 @@ export function mapFirebaseError(error) {
         return "Please enter a valid email address.";
     }
     if (code === 'auth/operation-not-allowed') {
-        return "Firebase Email/Password authentication is not enabled. Please enable it in Firebase Console.";
+        return "This sign-in method is not enabled in Firebase Authentication. Please enable Email/Password and Google providers in Firebase Console.";
     }
     if (code === 'auth/unauthorized-domain') {
         return `Firebase Domain Authorization: Domain (${window.location.hostname}) must be added to Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    }
+    if (code === 'auth/unauthorized-continue-uri') {
+        return "Unauthorized redirect URL. Please verify Authorized domains in Firebase Console.";
     }
     if (code === 'auth/invalid-api-key') {
         return "Firebase Config Error: Invalid API key. Please check firebaseClient.js.";
@@ -75,6 +80,15 @@ export function mapFirebaseError(error) {
     }
     if (code === 'auth/popup-closed-by-user') {
         return "Sign-in popup was closed before completing authentication.";
+    }
+    if (code === 'auth/popup-blocked') {
+        return "Sign-in popup was blocked by your browser. Please allow popups or try again.";
+    }
+    if (code === 'auth/cancelled-popup-request') {
+        return "Previous sign-in request was cancelled. Please try again.";
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+        return "An account already exists with the same email using a different sign-in method. Please sign in with your original method.";
     }
     if (code === 'auth/too-many-requests') {
         return "Too many failed attempts. Access to this account has been temporarily disabled. Please try again later or reset your password.";
@@ -94,14 +108,37 @@ function logAuth(message, data = null) {
     }
 }
 
-// Track redirection to prevent loop / race conditions
+// Track redirection and active auth submissions to prevent race conditions
 let isRedirecting = false;
+let authFlowInProgress = false;
 
 function safeRedirect(targetUrl) {
     if (isRedirecting) return;
     isRedirecting = true;
     logAuth(`Navigating to target: ${targetUrl}`);
     window.location.href = targetUrl;
+}
+
+async function syncUserProfileWithBackend(user, fullName = "") {
+    if (!user) return;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    try {
+        const token = await user.getIdToken();
+        await fetch(`${API_BASE_URL}/api/auth/signup`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ full_name: fullName || user.displayName || "" }),
+            signal: controller.signal
+        });
+    } catch (e) {
+        logAuth('Backend profile sync note:', e.message);
+    } finally {
+        clearTimeout(timeoutId);
+    }
 }
 
 // Helper to wait for Firebase to resolve initial Auth state
@@ -247,36 +284,60 @@ export async function logoutUser() {
 }
 
 /**
- * Signs in user with Google OAuth via Firebase Popup.
+ * Signs in user with Google OAuth via Firebase Popup, with redirect fallback if popup is blocked.
  */
 export async function signInWithGoogle() {
     logAuth('Initiating Google OAuth login via Firebase...');
     const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    authFlowInProgress = true;
     try {
         const result = await signInWithPopup(auth, provider);
         logAuth('Google OAuth sign-in successful:', result.user?.email);
-        
-        // Sync with backend in background
-        try {
-            const token = await result.user.getIdToken();
-            fetch(`${API_BASE_URL}/api/auth/signup`, {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`
-                },
-                body: JSON.stringify({ full_name: result.user.displayName || "" })
-            }).catch(() => {});
-        } catch (e) {}
+
+        await syncUserProfileWithBackend(result.user, result.user?.displayName || "");
 
         const params = new URLSearchParams(window.location.search);
         const target = determinePostAuthDestination(params.get('redirect'));
         safeRedirect(target);
         return result;
     } catch (error) {
+        if (error?.code === 'auth/popup-blocked') {
+            logAuth('Google popup blocked by browser. Falling back to signInWithRedirect...');
+            await signInWithRedirect(auth, provider);
+            return null;
+        }
+        authFlowInProgress = false;
         logAuth('Google OAuth error:', error);
         throw error;
     }
+}
+
+/**
+ * Completes any pending Google OAuth redirect flow on auth pages.
+ */
+async function handleGoogleRedirectResult() {
+    authFlowInProgress = true;
+    try {
+        const result = await getRedirectResult(auth);
+        if (result && result.user) {
+            logAuth('Google OAuth redirect sign-in successful:', result.user.email);
+            await syncUserProfileWithBackend(result.user, result.user.displayName || "");
+            const params = new URLSearchParams(window.location.search);
+            const target = determinePostAuthDestination(params.get('redirect'));
+            safeRedirect(target);
+            return true;
+        }
+    } catch (err) {
+        logAuth('Google redirect sign-in error:', err);
+        const form = document.getElementById('login-form') || document.getElementById('register-form') || document.querySelector('form');
+        if (form) {
+            showFormBanner(form, mapFirebaseError(err), 'error');
+        }
+    } finally {
+        authFlowInProgress = false;
+    }
+    return false;
 }
 
 // -------------------------------------------------------------
@@ -287,7 +348,7 @@ onAuthStateChanged(auth, async (user) => {
     
     if (user) {
         logAuth('Login success: Valid Firebase session for user:', user.email);
-        if (isAuthPage()) {
+        if (isAuthPage() && !authFlowInProgress) {
             const params = new URLSearchParams(window.location.search);
             const target = determinePostAuthDestination(params.get('redirect'));
             logAuth(`Active session detected on auth page. Redirecting to ${target}`);
@@ -455,11 +516,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const resetForm = document.getElementById('reset-password-form') || document.getElementById('reset-form');
 
     // -------------------------------------------------------------
+    // Auth Page Redirect Handling (Google Redirect & Active Session)
+    // -------------------------------------------------------------
+    if (loginForm || registerForm) {
+        (async () => {
+            const handledRedirect = await handleGoogleRedirectResult();
+            if (!handledRedirect) {
+                await redirectIfAuthenticated();
+            }
+        })();
+    }
+
+    // -------------------------------------------------------------
     // Login Form Handler
     // -------------------------------------------------------------
     if (loginForm) {
-        redirectIfAuthenticated();
-        
         const emailInput = document.getElementById('email');
         const passwordInput = document.getElementById('password');
         const submitBtn = loginForm.querySelector('button[type="submit"]') || document.getElementById('btn-login');
@@ -499,6 +570,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             setButtonLoading(submitBtn, true, "Signing in...");
             showFormBanner(loginForm, null);
+            authFlowInProgress = true;
 
             try {
                 logAuth('Attempting signInWithEmailAndPassword for user:', email);
@@ -513,6 +585,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 logAuth(`Redirecting to target page: ${targetUrl}`);
                 safeRedirect(targetUrl);
             } catch (err) {
+                authFlowInProgress = false;
                 logAuth('Login failed error:', err.message);
                 const friendlyMsg = mapFirebaseError(err);
                 showFormBanner(loginForm, friendlyMsg, 'error');
@@ -549,8 +622,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Register Form Handler
     // -------------------------------------------------------------
     if (registerForm) {
-        redirectIfAuthenticated();
-
         const nameInput = document.getElementById('full-name');
         const emailInput = document.getElementById('email');
         const passwordInput = document.getElementById('password');
@@ -615,6 +686,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             setButtonLoading(submitBtn, true, "Creating account...");
             showFormBanner(registerForm, null);
+            authFlowInProgress = true;
 
             try {
                 logAuth('Attempting createUserWithEmailAndPassword for user:', email);
@@ -624,26 +696,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Update Firebase Auth Display Name
                 await updateProfile(user, { displayName: fullName });
 
-                // Sync account profile with Flask backend in background
-                try {
-                    const token = await user.getIdToken();
-                    fetch(`${API_BASE_URL}/api/auth/signup`, {
-                        method: 'POST',
-                        headers: { 
-                            'Content-Type': 'application/json',
-                            'Authorization': `Bearer ${token}`
-                        },
-                        body: JSON.stringify({ full_name: fullName })
-                    }).catch(() => {});
-                } catch (backendErr) {}
+                // Sync account profile with Flask backend before navigating away
+                await syncUserProfileWithBackend(user, fullName);
 
                 showFormBanner(registerForm, "Account created successfully! Redirecting...", 'success');
                 registerForm.reset();
                 
-                const target = determinePostAuthDestination();
+                const params = new URLSearchParams(window.location.search);
+                const target = determinePostAuthDestination(params.get('redirect'));
                 safeRedirect(target);
 
             } catch (err) {
+                authFlowInProgress = false;
                 const friendlyMsg = mapFirebaseError(err);
                 showFormBanner(registerForm, friendlyMsg, 'error');
                 setButtonLoading(submitBtn, false);

@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import time
 import logging
@@ -29,7 +30,6 @@ from assessment_routes import assessment_bp
 from learning_plan_routes import learning_plan_bp
 from knowledge_assessment_routes import knowledge_assessment_bp
 from recommendation_routes import recommendation_bp
-from resume_builder_routes import resume_builder_bp
 from job_opportunities import jobs_bp
 
 # Configure logging
@@ -63,7 +63,6 @@ app.register_blueprint(assessment_bp)
 app.register_blueprint(learning_plan_bp)
 app.register_blueprint(knowledge_assessment_bp)
 app.register_blueprint(recommendation_bp)
-app.register_blueprint(resume_builder_bp)
 app.register_blueprint(jobs_bp)
 
 # -------------------------------------------------------------
@@ -79,6 +78,8 @@ def is_allowed_origin(origin):
     if origin in ALLOWED_ORIGINS:
         return True
     if origin.startswith("http://localhost:") or origin.startswith("http://127.0.0.1:"):
+        return True
+    if re.match(r'^http://(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?$', origin):
         return True
     if origin.endswith(".vercel.app") or ".vercel.app" in origin:
         return True

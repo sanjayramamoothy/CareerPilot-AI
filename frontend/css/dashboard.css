@@ -541,7 +541,7 @@
     margin-bottom: 1.75rem;
 }
 
-/* Hide Desktop-Only Nav Items (e.g. AI Resume Builder) on Screens < 1024px */
+/* Hide Desktop-Only Elements on Screens < 1024px */
 @media (max-width: 1023px) {
     .desktop-only-nav,
     .desktop-only {
